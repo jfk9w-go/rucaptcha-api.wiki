@@ -1,0 +1,486 @@
+
+<!DOCTYPE html>
+<html>
+	<head>
+		<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+		<title>rucaptcha-api: Go Coverage Report</title>
+		<style>
+			body {
+				background: black;
+				color: rgb(80, 80, 80);
+			}
+			body, pre, #legend span {
+				font-family: Menlo, monospace;
+				font-weight: bold;
+			}
+			#topbar {
+				background: black;
+				position: fixed;
+				top: 0; left: 0; right: 0;
+				height: 42px;
+				border-bottom: 1px solid rgb(80, 80, 80);
+			}
+			#content {
+				margin-top: 50px;
+			}
+			#nav, #legend {
+				float: left;
+				margin-left: 10px;
+			}
+			#legend {
+				margin-top: 12px;
+			}
+			#nav {
+				margin-top: 10px;
+			}
+			#legend span {
+				margin: 0 5px;
+			}
+			.cov0 { color: rgb(192, 0, 0) }
+.cov1 { color: rgb(128, 128, 128) }
+.cov2 { color: rgb(116, 140, 131) }
+.cov3 { color: rgb(104, 152, 134) }
+.cov4 { color: rgb(92, 164, 137) }
+.cov5 { color: rgb(80, 176, 140) }
+.cov6 { color: rgb(68, 188, 143) }
+.cov7 { color: rgb(56, 200, 146) }
+.cov8 { color: rgb(44, 212, 149) }
+.cov9 { color: rgb(32, 224, 152) }
+.cov10 { color: rgb(20, 236, 155) }
+
+		</style>
+	</head>
+	<body>
+		<div id="topbar">
+			<div id="nav">
+				<select id="files">
+				
+				<option value="file0">github.com/jfk9w-go/rucaptcha-api/answer.go (0.0%)</option>
+				
+				<option value="file1">github.com/jfk9w-go/rucaptcha-api/client.go (0.0%)</option>
+				
+				<option value="file2">github.com/jfk9w-go/rucaptcha-api/dto.go (0.0%)</option>
+				
+				</select>
+			</div>
+			<div id="legend">
+				<span>not tracked</span>
+			
+				<span class="cov0">not covered</span>
+				<span class="cov8">covered</span>
+			
+			</div>
+		</div>
+		<div id="content">
+		
+		<pre class="file" id="file0" style="display: none">package rucaptcha
+
+import (
+        "context"
+        "math"
+        "net/http"
+        "sync"
+        "time"
+
+        "github.com/jfk9w-go/based"
+
+        "github.com/pkg/errors"
+)
+
+type answerer interface {
+        answer(ctx context.Context, requestID string) (string, error)
+}
+
+type resClient interface {
+        res(ctx context.Context, in resIn) (string, error)
+}
+
+type answerPoller struct {
+        client resClient
+}
+
+func (p *answerPoller) answer(ctx context.Context, requestID string) (string, error) <span class="cov0" title="0">{
+        in := &amp;resGetIn{
+                ID: requestID,
+        }
+
+        timeout := 10 * time.Second
+        for </span><span class="cov0" title="0">{
+                select </span>{
+                case &lt;-time.After(timeout):<span class="cov0" title="0">
+                        result, err := p.client.res(ctx, in)
+                        if err == nil </span><span class="cov0" title="0">{
+                                return result, nil
+                        }</span>
+
+                        <span class="cov0" title="0">var clientErr Error
+                        if errors.As(err, &amp;clientErr) &amp;&amp; clientErr.Code != "CAPCHA_NOT_READY" </span><span class="cov0" title="0">{
+                                return "", err
+                        }</span>
+
+                        <span class="cov0" title="0">timeout = time.Duration(math.Max(float64(timeout)/2, 2))</span>
+
+                case &lt;-ctx.Done():<span class="cov0" title="0">
+                        return "", ctx.Err()</span>
+                }
+        }
+}
+
+type asyncAnswer struct {
+        c       chan string
+        created time.Time
+}
+
+type answerListener struct {
+        clock   based.Clock
+        answers map[string]asyncAnswer
+        mu      sync.Mutex
+}
+
+func newAsyncListener(clock based.Clock) *answerListener <span class="cov0" title="0">{
+        return &amp;answerListener{
+                clock:   clock,
+                answers: make(map[string]asyncAnswer),
+        }
+}</span>
+
+func (pb *answerListener) ServeHTTP(w http.ResponseWriter, req *http.Request) <span class="cov0" title="0">{
+        id := req.FormValue("id")
+        code := req.FormValue("code")
+        if id == "" || code == "" </span><span class="cov0" title="0">{
+                w.WriteHeader(http.StatusBadRequest)
+                return
+        }</span>
+
+        <span class="cov0" title="0">answer := pb.getAsyncAnswer(id)
+        select </span>{
+        case answer.c &lt;- code:<span class="cov0" title="0">
+                w.WriteHeader(http.StatusOK)</span>
+        case &lt;-req.Context().Done():<span class="cov0" title="0">
+                w.WriteHeader(http.StatusUnprocessableEntity)</span>
+        }
+}
+
+func (pb *answerListener) answer(ctx context.Context, id string) (string, error) <span class="cov0" title="0">{
+        answer := pb.getAsyncAnswer(id)
+        select </span>{
+        case result := &lt;-answer.c:<span class="cov0" title="0">
+                return result, nil</span>
+        case &lt;-ctx.Done():<span class="cov0" title="0">
+                return "", ctx.Err()</span>
+        }
+}
+
+func (pb *answerListener) getAsyncAnswer(id string) asyncAnswer <span class="cov0" title="0">{
+        pb.mu.Lock()
+        defer pb.mu.Unlock()
+
+        now := pb.clock.Now()
+        ans, ok := pb.answers[id]
+        if !ok </span><span class="cov0" title="0">{
+                ans = asyncAnswer{
+                        c:       make(chan string, 1),
+                        created: now,
+                }
+
+                pb.answers[id] = ans
+        }</span>
+
+        <span class="cov0" title="0">for id, ans := range pb.answers </span><span class="cov0" title="0">{
+                if now.Sub(ans.created) &gt; 5*time.Minute </span><span class="cov0" title="0">{
+                        close(ans.c)
+                        delete(pb.answers, id)
+                }</span>
+        }
+
+        <span class="cov0" title="0">return ans</span>
+}
+</pre>
+		
+		<pre class="file" id="file1" style="display: none">package rucaptcha
+
+import (
+        "bytes"
+        "context"
+        "encoding/json"
+        "mime/multipart"
+        "net/http"
+        "net/url"
+
+        "github.com/go-playground/validator"
+        "github.com/google/go-querystring/query"
+        "github.com/jfk9w-go/based"
+        "github.com/pkg/errors"
+)
+
+const baseURL = "https://rucaptcha.com"
+
+type Config struct {
+        Key      string `url:"key" validate:"required"`
+        Pingback string `url:"pingback,omitempty"`
+        SoftID   int    `url:"soft_id,omitempty"`
+}
+
+var validate = based.Lazy[*validator.Validate]{
+        Fn: func(ctx context.Context) (*validator.Validate, error) <span class="cov0" title="0">{
+                return validator.New(), nil
+        }</span>,
+}
+
+type ClientBuilder struct {
+        Config Config      `validate:"required"`
+        Clock  based.Clock `validate:"required_with=Config.Pingback"`
+
+        Transport http.RoundTripper
+}
+
+func (b ClientBuilder) Build(ctx context.Context) (*Client, error) <span class="cov0" title="0">{
+        if validate, err := validate.Get(ctx); err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span> else<span class="cov0" title="0"> if err := validate.Struct(b); err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+
+        <span class="cov0" title="0">options, err := query.Values(b.Config)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, errors.Wrap(err, "encode options")
+        }</span>
+
+        <span class="cov0" title="0">options.Set("json", "1")
+
+        client := &amp;Client{
+                httpClient: &amp;http.Client{
+                        Transport: b.Transport,
+                },
+                options: options,
+        }
+
+        if b.Config.Pingback == "" </span><span class="cov0" title="0">{
+                client.answerer = &amp;answerPoller{client}
+        }</span> else<span class="cov0" title="0"> {
+                client.answerer = newAsyncListener(b.Clock)
+        }</span>
+
+        <span class="cov0" title="0">return client, nil</span>
+}
+
+type Client struct {
+        httpClient *http.Client
+        answerer   answerer
+        options    url.Values
+}
+
+func (c *Client) HTTPHandler() http.Handler <span class="cov0" title="0">{
+        if handler, ok := c.answerer.(http.Handler); ok </span><span class="cov0" title="0">{
+                return handler
+        }</span>
+
+        <span class="cov0" title="0">return nil</span>
+}
+
+func (c *Client) Solve(ctx context.Context, in SolveIn) (*SolveOut, error) <span class="cov0" title="0">{
+        if validate, err := validate.Get(ctx); err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span> else<span class="cov0" title="0"> if err := validate.Struct(in); err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+
+        <span class="cov0" title="0">values, err := query.Values(in)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, errors.Wrap(err, "encode solve values")
+        }</span>
+
+        <span class="cov0" title="0">values.Set("method", in.Method())
+        id, err := c.execute(ctx, "/in.php", values)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, errors.Wrap(err, "send solve request")
+        }</span>
+
+        <span class="cov0" title="0">answer, err := c.answerer.answer(ctx, id)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, errors.Wrap(err, "get answer")
+        }</span>
+
+        <span class="cov0" title="0">return &amp;SolveOut{
+                ID:     id,
+                Answer: answer,
+        }, nil</span>
+}
+
+func (c *Client) Report(ctx context.Context, id string, ok bool) error <span class="cov0" title="0">{
+        in := &amp;resReportIn{
+                ID: id,
+                ok: ok,
+        }
+
+        _, err := c.res(ctx, in)
+        return err
+}</span>
+
+func (c *Client) res(ctx context.Context, in resIn) (string, error) <span class="cov0" title="0">{
+        values, err := query.Values(in)
+        if err != nil </span><span class="cov0" title="0">{
+                return "", errors.Wrap(err, "encode solve values")
+        }</span>
+
+        <span class="cov0" title="0">values.Set("action", in.action())
+        result, err := c.execute(ctx, "/res.php", values)
+        if err != nil </span><span class="cov0" title="0">{
+                return "", errors.Wrap(err, "send res request")
+        }</span>
+
+        <span class="cov0" title="0">return result, nil</span>
+}
+
+func (c *Client) execute(ctx context.Context, path string, query url.Values) (string, error) <span class="cov0" title="0">{
+        var reqBody bytes.Buffer
+        multipartWriter := multipart.NewWriter(&amp;reqBody)
+        for _, params := range []url.Values{c.options, query} </span><span class="cov0" title="0">{
+                for key, values := range params </span><span class="cov0" title="0">{
+                        for _, value := range values </span><span class="cov0" title="0">{
+                                if err := multipartWriter.WriteField(key, value); err != nil </span><span class="cov0" title="0">{
+                                        _ = multipartWriter.Close()
+                                        return "", errors.Wrapf(err, "write '%s' to request body", key)
+                                }</span>
+                        }
+                }
+        }
+
+        <span class="cov0" title="0">if err := multipartWriter.Close(); err != nil </span><span class="cov0" title="0">{
+                return "", errors.Wrap(err, "close writer")
+        }</span>
+
+        <span class="cov0" title="0">httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+path, &amp;reqBody)
+        if err != nil </span><span class="cov0" title="0">{
+                return "", errors.Wrap(err, "create request")
+        }</span>
+
+        <span class="cov0" title="0">httpReq.Header.Set("Content-Type", multipartWriter.FormDataContentType())
+
+        httpResp, err := c.httpClient.Do(httpReq)
+        if err != nil </span><span class="cov0" title="0">{
+                return "", errors.Wrap(err, "execute request")
+        }</span>
+
+        <span class="cov0" title="0">if httpResp.StatusCode != http.StatusOK </span><span class="cov0" title="0">{
+                return "", errors.Errorf(httpResp.Status)
+        }</span>
+
+        <span class="cov0" title="0">if httpResp.Body == nil </span><span class="cov0" title="0">{
+                return "", errors.New("empty response body")
+        }</span>
+
+        <span class="cov0" title="0">defer httpResp.Body.Close()
+
+        var respBody struct {
+                Status    *int   `json:"status"`
+                Request   string `json:"request"`
+                ErrorText string `json:"error_text"`
+        }
+
+        if err := json.NewDecoder(httpResp.Body).Decode(&amp;respBody); err != nil </span><span class="cov0" title="0">{
+                return "", errors.Wrap(err, "read response json")
+        }</span>
+
+        <span class="cov0" title="0">switch </span>{
+        case respBody.Status == nil:<span class="cov0" title="0">
+                return "", errors.New("empty status")</span>
+        case *respBody.Status == 0:<span class="cov0" title="0">
+                return "", &amp;Error{Code: respBody.Request, Text: respBody.ErrorText}</span>
+        default:<span class="cov0" title="0">
+                return respBody.Request, nil</span>
+        }
+}
+</pre>
+		
+		<pre class="file" id="file2" style="display: none">package rucaptcha
+
+import "fmt"
+
+type SolveIn interface {
+        Method() string
+}
+
+type SolveOut struct {
+        ID     string
+        Answer string
+}
+
+type YandexSmartCaptchaIn struct {
+        SiteKey                  string `url:"sitekey" validate:"required"`
+        PageURL                  string `url:"pageurl" validate:"required"`
+        AccessControlAllowOrigin bool   `url:"header_acao,omitempty"`
+        UserAgent                string `url:"userAgent,omitempty"`
+        Proxy                    string `url:"proxy,omitempty"`
+        ProxyType                string `url:"proxytype,omitempty"`
+}
+
+func (in *YandexSmartCaptchaIn) Method() string <span class="cov0" title="0">{
+        return "yandex"
+}</span>
+
+type resIn interface {
+        action() string
+}
+
+type resGetIn struct {
+        ID string `url:"id"`
+}
+
+func (in *resGetIn) action() string <span class="cov0" title="0">{
+        return "get"
+}</span>
+
+type resReportIn struct {
+        ID string `url:"id"`
+        ok bool
+}
+
+func (in *resReportIn) action() string <span class="cov0" title="0">{
+        if in.ok </span><span class="cov0" title="0">{
+                return "reportgood"
+        }</span> else<span class="cov0" title="0"> {
+                return "reportbad"
+        }</span>
+}
+
+type Error struct {
+        Code string
+        Text string
+}
+
+func (e Error) Error() string <span class="cov0" title="0">{
+        return fmt.Sprintf("%s: %s", e.Code, e.Text)
+}</span>
+</pre>
+		
+		</div>
+	</body>
+	<script>
+	(function() {
+		var files = document.getElementById('files');
+		var visible;
+		files.addEventListener('change', onChange, false);
+		function select(part) {
+			if (visible)
+				visible.style.display = 'none';
+			visible = document.getElementById(part);
+			if (!visible)
+				return;
+			files.value = part;
+			visible.style.display = 'block';
+			location.hash = part;
+		}
+		function onChange() {
+			select(files.value);
+			window.scrollTo(0, 0);
+		}
+		if (location.hash != "") {
+			select(location.hash.substr(1));
+		}
+		if (!visible) {
+			select("file0");
+		}
+	})();
+	</script>
+</html>
